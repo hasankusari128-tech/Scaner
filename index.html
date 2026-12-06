@@ -1,0 +1,136 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binance Span B Scanner</title>
+<style>
+body{background:#10141d;color:#eee;font-family:Arial,sans-serif;padding:15px;margin:0}
+h2{color:#f0b90b}
+button{background:#f0b90b;border:0;padding:14px 25px;border-radius:9px;font-weight:bold;font-size:16px}
+#status{margin:18px 0;color:#ccc}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:10px 5px;border-bottom:1px solid #333;text-align:center}
+th{color:#f0b90b}
+.green{color:#00d68f}
+</style>
+</head>
+<body>
+<h2>اسکنر Span B / Span A</h2>
+<p>Binance USDT Perpetual</p>
+<button id="scan">شروع اسکن بازار</button>
+<div id="status">آماده اسکن</div>
+<table>
+<thead><tr><th>ارز</th><th>تایم‌فریم</th><th>Span A</th><th>Span B</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+
+<script>
+const BASE="https://fapi.binance.com";
+const TFS=["1m","3m","5m","15m","30m","1h","2h","4h","6h","12h","1d"];
+let busy=false;
+
+function mid(h,l,n){
+ let out=[];
+ for(let i=0;i<h.length;i++){
+  if(i<n-1){out.push(null);continue;}
+  let hh=Math.max(...h.slice(i-n+1,i+1));
+  let ll=Math.min(...l.slice(i-n+1,i+1));
+  out.push((hh+ll)/2);
+ }
+ return out;
+}
+
+async function check(symbol,tf){
+ const url=BASE+"/fapi/v1/klines?symbol="+symbol+
+ "&interval="+tf+"&limit=100";
+ const r=await fetch(url);
+ if(!r.ok) throw Error("Binance API "+r.status);
+ const d=await r.json();
+ const h=d.map(x=>+x[2]);
+ const l=d.map(x=>+x[3]);
+
+ const ten=mid(h,l,9);
+ const kij=mid(h,l,26);
+ const a=ten.map((v,i)=>(v+kij[i])/2);
+ const b=mid(h,l,52);
+
+ // حذف کندل باز
+ const end=b.length-2;
+ if(end<55)return null;
+
+ // چرخش Span B رو به بالا
+ const turn=b[end]>b[end-1] && b[end-1]<=b[end-2];
+ const below=b[end]<a[end];
+
+ // کراس نزولی B به زیر A در ۲۰ کندل پیش از چرخش
+ let crossed=false;
+ for(let i=Math.max(1,end-22);i<end-2;i++){
+  if(b[i-1]>=a[i-1] && b[i]<a[i]){
+   crossed=true;
+  }
+ }
+ if(turn && below && crossed){
+  return {symbol,tf,a:a[end],b:b[end]};
+ }
+ return null;
+}
+
+async function run(){
+ if(busy)return;
+ busy=true;
+ const btn=document.getElementById("scan");
+ const status=document.getElementById("status");
+ const body=document.getElementById("results");
+ btn.disabled=true;
+ body.innerHTML="";
+ try{
+  status.textContent="دریافت فهرست ارزهای فیوچرز...";
+  const r=await fetch(BASE+"/fapi/v1/exchangeInfo");
+  if(!r.ok)throw Error("اتصال به Binance ناموفق بود");
+  const info=await r.json();
+  const symbols=info.symbols.filter(s=>
+   s.contractType==="PERPETUAL" &&
+   s.quoteAsset==="USDT" && s.status==="TRADING"
+  ).map(s=>s.symbol);
+
+  const jobs=symbols.flatMap(s=>TFS.map(tf=>[s,tf]));
+  let done=0,found=0,index=0;
+  status.textContent="شروع اسکن "+jobs.length+" حالت...";
+
+  async function worker(){
+   while(index<jobs.length){
+    const job=jobs[index++];
+    try{
+     const x=await check(job[0],job[1]);
+     if(x){
+      found++;
+      const tr=document.createElement("tr");
+      tr.innerHTML="<td class='green'>"+x.symbol+
+       "</td><td>"+x.tf+"</td><td>"+x.a.toFixed(8)+
+       "</td><td>"+x.b.toFixed(8)+"</td>";
+      body.appendChild(tr);
+     }
+    }catch(e){}
+    done++;
+    if(done%10===0){
+     status.textContent="بررسی "+done+" از "+jobs.length+
+      " | سیگنال: "+found;
+    }
+   }
+  }
+  await Promise.all(Array.from({length:5},worker));
+  status.textContent="اسکن تمام شد | تعداد سیگنال‌ها: "+found;
+  if(!found)status.textContent+=" | الگویی پیدا نشد";
+ }catch(e){
+  status.textContent="خطا: "+e.message+
+   " | ممکن است اتصال Binance از شبکه شما مسدود باشد.";
+ }
+ btn.disabled=false;
+ busy=false;
+}
+document.getElementById("scan").addEventListener("click",run);
+</script>
+</body>
+</html>
